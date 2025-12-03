@@ -1,0 +1,126 @@
+name: "VPS Windows 11 Pro - DucThengGaming"
+
+on:
+  workflow_dispatch:
+
+jobs:
+  secure-rdp:
+    runs-on: windows-latest
+    timeout-minutes: 360
+
+    steps:
+
+      - name: Intro
+        shell: pwsh
+        run: |
+          Write-Host "=== 🚀 Bắt đầu khởi tạo VPS Windows 11 Pro ==="
+          Write-Host "👑 Người dùng: DucThengGaming"
+          Write-Host "🛡 Không chỉnh exit code 1"
+          Write-Host "=============================================="
+
+      - name: Cấu hình Remote Desktop
+        shell: pwsh
+        run: |
+          # Bật RDP
+          Set-ItemProperty -Path "HKLM:\System\CurrentControlSet\Control\Terminal Server" -Name fDenyTSConnections -Value 0 -Force
+
+          # Tắt NLA
+          Set-ItemProperty -Path "HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp" -Name UserAuthentication -Value 0 -Force
+
+          # Firewall port 3389
+          netsh advfirewall firewall delete rule name="Allow-RDP" 2>$null
+          netsh advfirewall firewall add rule name="Allow-RDP" dir=in action=allow protocol=TCP localport=3389
+
+          Restart-Service TermService -Force
+
+          Write-Host "✅ Đã cấu hình RDP xong"
+
+      - name: Tạo tài khoản (Không đụng exit code 1)
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Security
+
+          function New-Pass {
+            $u=[char[]](65..90)
+            $l=[char[]](97..122)
+            $n=[char[]](48..57)
+            $s=[char[]](33..47 + 58..64 + 91..96 + 123..126)
+            $p=@()
+            $p += $u | Get-Random -Count 2
+            $p += $l | Get-Random -Count 2
+            $p += $n | Get-Random -Count 2
+            $p += $s | Get-Random -Count 2
+            -join ($p | Sort-Object { Get-Random })
+          }
+
+          $user = "DucThengGaming"
+          $pass = New-Pass
+          $secure = ConvertTo-SecureString $pass -AsPlainText -Force
+
+          if (Get-LocalUser -Name $user -ErrorAction SilentlyContinue) {
+            Remove-LocalUser -Name $user -ErrorAction SilentlyContinue
+          }
+
+          New-LocalUser -Name $user -Password $secure -AccountNeverExpires
+          Add-LocalGroupMember -Group "Administrators" -Member $user
+          Add-LocalGroupMember -Group "Remote Desktop Users" -Member $user
+
+          echo "CREDS_USER=$user | PASS=$pass" >> $env:GITHUB_ENV
+
+          if (-not (Get-LocalUser -Name $user)) {
+            Write-Error "Không thể tạo tài khoản!"
+            exit 1
+          }
+
+          Write-Host "✅ Tạo tài khoản thành công"
+
+      - name: Cài đặt Tailscale
+        shell: pwsh
+        run: |
+          $url="https://pkgs.tailscale.com/stable/tailscale-setup-1.82.0-amd64.msi"
+          $file="$env:TEMP\ts.msi"
+          Invoke-WebRequest $url -OutFile $file
+          Start-Process msiexec.exe -ArgumentList "/i `"$file`" /quiet /norestart" -Wait
+          Remove-Item $file -Force
+
+          Write-Host "✅ Cài xong Tailscale"
+
+      - name: Kết nối Tailscale
+        shell: pwsh
+        run: |
+          & "$env:ProgramFiles\Tailscale\tailscale.exe" up --authkey=${{ secrets.TAILSCALE_AUTH_KEY }}
+
+          $ip=""
+          for ($i=0; $i -lt 10; $i++) {
+            $ip = & "$env:ProgramFiles\Tailscale\tailscale.exe" ip -4
+            if ($ip) { break }
+            Start-Sleep 2
+          }
+
+          if (-not $ip) {
+            Write-Error "Không lấy được IP từ Tailscale"
+            exit 1
+          }
+
+          echo "TS_IP=$ip" >> $env:GITHUB_ENV
+
+          Write-Host "✅ Tailscale IP: $ip"
+
+      - name: Kiểm tra RDP
+        shell: pwsh
+        run: |
+          if (-not (Test-NetConnection -ComputerName $env:TS_IP -Port 3389).TcpTestSucceeded) {
+            Write-Error "Port 3389 không hoạt động!"
+            exit 1
+          }
+
+          Write-Host "🎉 VPS Windows 11 Pro đã sẵn sàng!"
+
+      - name: Show thông tin truy cập
+        shell: pwsh
+        run: |
+          Write-Host "===================================="
+          Write-Host "🎮 VPS Windows 11 Pro đã sẵn sàng!"
+          Write-Host "🌐 IP: $env:TS_IP"
+          Write-Host "👤 User: $env:CREDS_USER"
+          Write-Host "===================================="
